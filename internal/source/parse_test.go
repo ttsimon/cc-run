@@ -40,6 +40,29 @@ func TestParseSettingsConfig_DeepSeek无顶层model(t *testing.T) {
 	}
 }
 
+func TestParseSettingsConfig_非字符串env标量转成字符串(t *testing.T) {
+	// cc-switch 实测会写入数字/布尔标量（如 MiniMax 的
+	// CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC:1），env 注入本就都是字符串，
+	// 应容忍并强制转换，而非整条解析失败被丢弃。
+	raw := `{"env":{"ANTHROPIC_BASE_URL":"https://api.minimaxi.com/anthropic","CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC":1,"SOME_FLAG":true,"SOME_FLOAT":1.5}}`
+	p, err := ParseSettingsConfig("MiniMax", profile.SourceCCSwitch, raw)
+	if err != nil {
+		t.Fatalf("非字符串标量不应导致解析失败: %v", err)
+	}
+	if p.Env["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] != "1" {
+		t.Errorf("数字应转成 \"1\", got %q", p.Env["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"])
+	}
+	if p.Env["SOME_FLAG"] != "true" {
+		t.Errorf("布尔应转成 \"true\", got %q", p.Env["SOME_FLAG"])
+	}
+	if p.Env["SOME_FLOAT"] != "1.5" {
+		t.Errorf("浮点应转成 \"1.5\", got %q", p.Env["SOME_FLOAT"])
+	}
+	if p.BaseURL != "https://api.minimaxi.com/anthropic" {
+		t.Errorf("BaseURL = %q", p.BaseURL)
+	}
+}
+
 func TestParseSettingsConfig_无env也不报错(t *testing.T) {
 	p, err := ParseSettingsConfig("default", profile.SourceCCSwitch, `{"model":"opus"}`)
 	if err != nil {

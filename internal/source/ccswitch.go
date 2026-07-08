@@ -13,11 +13,16 @@ import (
 // CCSwitch 以只读方式从 cc-switch 的 SQLite 库读取 claude provider。
 type CCSwitch struct {
 	Path string
+	// Warnf 处理坏记录告警，默认写 stderr；测试可替换。
+	Warnf func(format string, a ...any)
 }
 
 // NewCCSwitch 构造一个 cc-switch 来源。
 func NewCCSwitch(path string) *CCSwitch {
-	return &CCSwitch{Path: path}
+	return &CCSwitch{
+		Path:  path,
+		Warnf: func(format string, a ...any) { fmt.Fprintf(os.Stderr, format+"\n", a...) },
+	}
 }
 
 // Available 报告库文件是否存在。
@@ -54,7 +59,10 @@ func (c *CCSwitch) Load() ([]profile.Profile, error) {
 		}
 		p, err := ParseSettingsConfig(name, profile.SourceCCSwitch, cfg)
 		if err != nil {
-			// 单条坏数据不致命：跳过。
+			// 单条坏数据不致命：告警并跳过，避免无声吞掉整条 provider。
+			if c.Warnf != nil {
+				c.Warnf("跳过 cc-switch provider %q: %v", name, err)
+			}
 			continue
 		}
 		p.IsCurrent = isCur != 0
