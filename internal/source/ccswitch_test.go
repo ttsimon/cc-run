@@ -2,7 +2,9 @@ package source
 
 import (
 	"database/sql"
+	"fmt"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	_ "modernc.org/sqlite"
@@ -66,6 +68,44 @@ func TestCCSwitch_只加载claude且解析正确(t *testing.T) {
 	}
 	if byName["DeepSeek"] {
 		t.Error("DeepSeek 的 IsCurrent 应为 false")
+	}
+}
+
+func TestCCSwitch_坏记录告警且不丢其他(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "cc-switch.db")
+	db, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`CREATE TABLE providers (
+		id TEXT, app_type TEXT, name TEXT, settings_config TEXT, is_current INTEGER DEFAULT 0
+	)`); err != nil {
+		t.Fatal(err)
+	}
+	// 一条好记录 + 一条真正坏的（env 值是对象，非标量）。
+	if _, err := db.Exec(`INSERT INTO providers(id,app_type,name,settings_config,is_current)
+		VALUES('1','claude','Good','{"model":"opus"}',0),
+		      ('2','claude','Bad','{"env":{"X":{"nested":true}}}',0)`); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+
+	src := NewCCSwitch(path)
+	var warned []string
+	src.Warnf = func(format string, a ...any) { warned = append(warned, fmt.Sprintf(format, a...)) }
+
+	ps, err := src.Load()
+	if err != nil {
+		t.Fatalf("坏记录不应致命: %v", err)
+	}
+	if len(ps) != 1 || ps[0].Name != "Good" {
+		t.Fatalf("好记录应保留, got %+v", ps)
+	}
+	if len(warned) != 1 {
+		t.Fatalf("坏记录应告警一次, got %v", warned)
+	}
+	if !strings.Contains(warned[0], "Bad") {
+		t.Errorf("告警应含记录名, got %q", warned[0])
 	}
 }
 
